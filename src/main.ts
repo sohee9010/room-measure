@@ -26,6 +26,7 @@ const STAGE_NOTE: Record<Stage, string> = {
   full: '사진에서 찾은 창문과 조명으로 가구도 비춰요.',
   truth: 'Blender로 가구까지 넣어 계산한 이미지예요. 처음 배치와 비교하세요.',
 };
+const STAGE_NAME: Record<Stage, string> = { plain: '얹기만', shadow: '그림자', full: '방의 빛', truth: '정답' };
 let stage: Stage = 'full';
 
 // ── 1. 장면: 카메라를 큰 구의 한가운데 두고, 구 안쪽에 360° 사진을 붙인다 ──
@@ -33,6 +34,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(85, 1, 0.05, 100);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setClearColor(0xddd8cf); // 사진이 오기 전에 보이는 배경색
 view.prepend(renderer.domElement);
 const canvas = renderer.domElement;
 
@@ -368,18 +370,58 @@ function render() {
   camera.lookAt(Math.cos(y) * Math.cos(p), Math.sin(p), Math.sin(y) * Math.cos(p));
   camera.updateMatrixWorld();
 
-  const isTruth = stage === 'truth';
+  if (isSplit()) {
+    // 같은 장면을 두 번 그린다. 가위(scissor)로 잘라 왼쪽은 '얹기만', 오른쪽은 고른 단계만 남긴다
+    const { clientWidth: w, clientHeight: h } = view;
+    const x = Math.round(w * splitAt);
+    renderer.setScissorTest(true);
+    renderer.setScissor(0, 0, x, h);
+    drawStage('plain');
+    renderer.setScissor(x, 0, w - x, h);
+    drawStage(stage);
+    renderer.setScissorTest(false);
+  } else {
+    drawStage(stage);
+  }
+  placeDivider();
+  placeLabel();
+}
+
+function drawStage(target: Stage) {
+  const isTruth = target === 'truth';
   const map = isTruth && truth ? truth : photo;
   if (photoMaterial.map !== map) {
+    // 사진이 처음 생길 때만 셰이더를 다시 만든다. 사진끼리 바꿀 때는 필요 없다
+    if (!photoMaterial.map || !map) photoMaterial.needsUpdate = true;
     photoMaterial.map = map;
-    photoMaterial.needsUpdate = true;
   }
-  for (const { mesh } of surfaces) mesh.visible = stage === 'shadow' || stage === 'full';
+  photoMesh.visible = map !== null;
+  for (const { mesh } of surfaces) mesh.visible = target === 'shadow' || target === 'full';
   for (const { mesh } of items) mesh.visible = !isTruth;
-  furnitureMaterial.uniforms.uUseRoomLight.value = stage === 'full';
+  furnitureMaterial.uniforms.uUseRoomLight.value = target === 'full';
   outline.visible = selected !== null && !isTruth;
   renderer.render(scene, camera);
-  placeLabel();
+}
+
+// 전후 비교: 가운데 손잡이를 밀어 '얹기만'과 고른 단계를 견준다
+let comparing = true;
+let splitAt = 0.5;
+
+/** '얹기만'끼리는 비교할 게 없고, 길이를 잴 때는 손잡이가 클릭을 막아서 나누지 않는다. */
+function isSplit() {
+  return photo !== null && comparing && stage !== 'plain' && !measuring;
+}
+
+function placeDivider() {
+  $('divider').hidden = !isSplit();
+  $('divider').style.left = `${splitAt * 100}%`;
+  $('after-name').textContent = STAGE_NAME[stage];
+  $('knob').setAttribute('aria-valuenow', String(Math.round(splitAt * 100)));
+}
+
+function moveSplit(next: number) {
+  splitAt = THREE.MathUtils.clamp(next, 0.05, 0.95);
+  requestRender();
 }
 
 function resize() {
@@ -556,6 +598,26 @@ canvas.addEventListener('wheel', (e) => {
   requestRender();
 }, { passive: false });
 
+const knob = $('knob');
+knob.addEventListener('pointerdown', (e) => knob.setPointerCapture(e.pointerId));
+knob.addEventListener('pointermove', (e) => {
+  if (!knob.hasPointerCapture(e.pointerId)) return;
+  const box = view.getBoundingClientRect();
+  moveSplit((e.clientX - box.left) / box.width);
+});
+knob.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  moveSplit(splitAt + (e.key === 'ArrowLeft' ? -0.05 : 0.05));
+});
+$('compare').addEventListener('click', () => {
+  comparing = !comparing;
+  $('compare').setAttribute('aria-pressed', String(comparing));
+  // '얹기만'을 보던 중에 켜면 견줄 상대가 필요하다
+  if (comparing && stage === 'plain') setStage('full');
+  requestRender();
+});
+
 function turn(degrees: number) {
   if (!selected) return;
   message.textContent = '';
@@ -649,11 +711,13 @@ async function start() {
   };
   loadDefaultLayout();
   rebuildRoom();
+  message.textContent = '';
   truth = (await loadTexture(truthPhoto)).texture;
   requestRender();
 }
 
 setStage('full');
 setMeasuring(false);
+message.textContent = '방을 불러오는 중이에요';
 new ResizeObserver(resize).observe(view);
 start().catch(() => (message.textContent = '방 이미지를 불러오지 못했어요. 새로고침해주세요'));

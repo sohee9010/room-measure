@@ -10,6 +10,11 @@
   <body>
     <main id="view" aria-label="360도 방 화면. 드래그해서 둘러보세요">
       <output id="label" hidden></output>
+      <div id="divider" hidden>
+        <span id="before-name">얹기만</span>
+        <span id="after-name"></span>
+        <div id="knob" role="slider" tabindex="0" aria-label="전후 비교 위치" aria-valuemin="0" aria-valuemax="100">↔</div>
+      </div>
       <p id="message" role="status"></p>
       <div id="selected" hidden>
         <strong id="selected-name"></strong>
@@ -27,6 +32,7 @@
         <label id="truth-option"><input type="radio" name="stage" value="truth" /><span>정답</span></label>
       </fieldset>
       <p id="stage-note"></p>
+      <button id="compare" type="button" aria-pressed="true">얹기만과 나란히 비교</button>
 
       <section>
         <h2>가구 놓기</h2>
