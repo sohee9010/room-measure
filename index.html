@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>360° 실내 사진 기반 3D 가구 합성</title>
+    <meta name="description" content="360° 방 사진 위에 침대, 책상, 의자, 책장을 놓아보는 3D 웹. 가구를 끌어 옮기고, 그림자와 방의 빛이 적용되는 단계를 비교하고, 바닥 길이를 잰다." />
+  </head>
+  <body>
+    <main id="view" aria-label="360도 방 화면. 드래그해서 둘러보세요">
+      <output id="label" hidden></output>
+      <p id="message" role="status"></p>
+      <div id="selected" hidden>
+        <strong id="selected-name"></strong>
+        <button id="turn-left" type="button" aria-label="왼쪽으로 15도 돌리기">↺</button>
+        <button id="turn-right" type="button" aria-label="오른쪽으로 15도 돌리기">↻</button>
+        <button id="remove" type="button">빼기</button>
+      </div>
+    </main>
+    <aside id="panel">
+      <fieldset id="stage">
+        <legend>합성 단계</legend>
+        <label><input type="radio" name="stage" value="plain" /><span>얹기만</span></label>
+        <label><input type="radio" name="stage" value="shadow" /><span>그림자</span></label>
+        <label><input type="radio" name="stage" value="full" checked /><span>방의 빛</span></label>
+        <label id="truth-option"><input type="radio" name="stage" value="truth" /><span>정답</span></label>
+      </fieldset>
+      <p id="stage-note"></p>
+
+      <section>
+        <h2>가구 놓기</h2>
+        <label class="row">침대 크기
+          <select id="mattress">
+            <option value="single">싱글 1.0 × 2.0 m</option>
+            <option value="superSingle" selected>슈퍼싱글 1.1 × 2.0 m</option>
+            <option value="queen">퀸 1.5 × 2.0 m</option>
+          </select>
+        </label>
+        <div class="grid">
+          <button type="button" data-add="bed">침대</button>
+          <button type="button" data-add="desk">책상</button>
+          <button type="button" data-add="chair">의자</button>
+          <button type="button" data-add="shelf">책장</button>
+        </div>
+        <button id="layout-reset" type="button" class="quiet">처음 배치로</button>
+      </section>
+
+      <section>
+        <h2>길이 재기</h2>
+        <button id="measure" type="button" aria-pressed="false">바닥 두 점 재기</button>
+        <div id="measure-panel" hidden>
+          <label class="row">카메라 높이 (m)<input id="height" type="number" value="1.5" min="0.3" max="3" step="0.01" /></label>
+          <label class="row">실제 길이 (m)<input id="actual" type="number" min="0" step="0.01" placeholder="예: 3.20" /></label>
+          <strong id="error" role="status"></strong>
+          <button id="calibrate" type="button" disabled>이 길이로 크기 맞추기</button>
+        </div>
+      </section>
+
+      <label class="file">내 360° 사진 열기<input id="photo" type="file" accept="image/*" /></label>
+    </aside>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
