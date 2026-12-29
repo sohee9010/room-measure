@@ -29,7 +29,7 @@ export interface Panorama {
 }
 
 /** 방의 크기를 모를 때 빛이 이만큼 떨어져 있다고 본다. */
-const DEFAULT_DISTANCE = 2.5;
+export const DEFAULT_DISTANCE = 2.5;
 
 /** 사진의 픽셀 위치 -> 바라보는 방향. main.ts의 구와 같은 규칙이다. */
 export function pixelDirection(u: number, v: number): Vec3 {

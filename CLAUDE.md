@@ -30,5 +30,5 @@
 
 ## 남은 일
 - [ ] 실제 노트북과 휴대폰에서 끌 때 속도 확인
-- [ ] GitHub Pages 배포 (`vite.config.ts`의 base는 상대 경로로 설정됨)
+- [x] GitHub Pages 배포 (`main`에 push하면 `.github/workflows/deploy.yml`이 자동으로 배포)
 - [ ] 실제 360° 사진으로 시험

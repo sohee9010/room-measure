@@ -35,7 +35,7 @@ button[aria-pressed='true'] { background: var(--accent); border-color: var(--acc
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap; }
 .row input { width: 104px; }
-.row select { min-width: 0; flex: 0 1 180px; }
+.row select { min-width: 0; flex: 0 1 196px; padding: 8px 4px; }
 #measure-panel { display: grid; gap: 10px; }
 #error:empty { display: none; }
 .file { position: relative; text-align: center; }
@@ -45,6 +45,7 @@ button[aria-pressed='true'] { background: var(--accent); border-color: var(--acc
 @media (max-width: 760px) {
   body { grid-template-columns: 1fr; grid-template-rows: 56vh 1fr; grid-template-rows: 56dvh 1fr; }
   #panel { padding: 16px; gap: 20px; }
-  #stage-note { min-height: 0; margin-top: -10px; }
+  #stage-note { min-height: 0; margin-top: -10px; flex-shrink: 0; }
+  #panel section { flex-shrink: 0; }
   .grid { grid-template-columns: repeat(4, 1fr); }
 }

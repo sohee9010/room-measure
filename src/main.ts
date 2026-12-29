@@ -4,7 +4,7 @@ import truthPhoto from './assets/truth.jpg';
 import roomLight from './assets/room-light.hdr?inline';
 import roomPhoto from './assets/room.jpg';
 import { buildGeometry, createSpec, type FurnitureKind, type FurnitureSpec, type MattressSize } from './furniture';
-import { sampleLights, type LightSample, type Panorama, type RoomBounds } from './lighting';
+import { DEFAULT_DISTANCE, sampleLights, type LightSample, type Panorama, type RoomBounds } from './lighting';
 import { calibrateHeight, distance, errorPercent, floorPoint } from './measure';
 import { DEFAULT_LAYOUT, SAMPLE_ROOM, type Placement } from './scene-data';
 import { FURNITURE_LIGHTS, furnitureShader, MAX_BOXES, SURFACE_LIGHTS, SURFACE_LIGHTS_FAST, surfaceBakeShader, surfaceShader } from './shaders';
@@ -261,10 +261,12 @@ function halfExtent({ spec, angle }: Item) {
   return { x: (w * c + d * s) / 2, z: (w * s + d * c) / 2 };
 }
 
-/** 가구가 벽을 뚫지 않게 한다. 방보다 크면 false */
+/** 내 사진은 벽을 모른다. 전구를 놓은 거리에 울타리를 친다. 전구 바깥으로 나가면 빛을 못 받아 까맣게 된다. */
+const FENCE = { x0: -DEFAULT_DISTANCE, x1: DEFAULT_DISTANCE, z0: -DEFAULT_DISTANCE, z1: DEFAULT_DISTANCE };
+
+/** 가구가 벽이나 울타리를 넘지 않게 한다. 방보다 크면 false */
 function keepInRoom(item: Item): boolean {
-  const room = roomBounds();
-  if (!room) return true;
+  const room = roomBounds() ?? FENCE;
   const half = halfExtent(item);
   const gap = 0.012; // 걸레받이 두께
   const fits = 2 * (half.x + gap) <= room.x1 - room.x0 && 2 * (half.z + gap) <= room.z1 - room.z0;

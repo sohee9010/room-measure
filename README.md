@@ -2,6 +2,8 @@
 
 360° 방 사진에서 조명을 찾아내, 3D 가구를 실제 크기와 빛으로 합성하는 웹입니다. (Three.js, TypeScript, GLSL)
 
+**[웹에서 바로 보기](https://sohee9010.github.io/room-measure/)**
+
 ![합성 단계 비교](docs/compare.jpg)
 
 왼쪽 위부터 얹기만, 그림자, 방의 빛, Blender 정답
