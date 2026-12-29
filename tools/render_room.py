@@ -39,19 +39,6 @@ def material(name, color, rough=0.9):
     return m
 
 
-def matte(name, color):
-    """웹 셰이더와 같은 완전 무광 재질"""
-    m = bpy.data.materials.new(name)
-    m.use_nodes = True
-    t = m.node_tree
-    t.nodes.clear()
-    d = t.nodes.new("ShaderNodeBsdfDiffuse")
-    d.inputs["Color"].default_value = (*color, 1)
-    o = t.nodes.new("ShaderNodeOutputMaterial")
-    t.links.new(d.outputs[0], o.inputs[0])
-    return m
-
-
 def box(x0, x1, y0, y1, z0, z1, mat, bevel=0.0):
     bpy.ops.mesh.primitive_cube_add(size=1, location=b((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))
     o = bpy.context.object
@@ -151,13 +138,37 @@ lamp.data.energy, lamp.data.color = 9, (1.0, 0.86, 0.68)
 lamp.visible_camera = True
 
 if args.furniture:
-    cache = {}
+    def surface(rough):
+        """색은 꼭짓점에서 읽는다. 거칠기 1은 완전 무광(천)이다"""
+        m = bpy.data.materials.new(f"furniture{rough}")
+        m.use_nodes = True
+        t = m.node_tree
+        t.nodes.clear()
+        shade = t.nodes.new("ShaderNodeBsdfDiffuse" if rough == 1 else "ShaderNodeBsdfPrincipled")
+        if rough != 1:
+            shade.inputs["Roughness"].default_value = rough
+        color = t.nodes.new("ShaderNodeVertexColor")
+        color.layer_name = "color"
+        t.links.new(color.outputs["Color"], shade.inputs[0])
+        t.links.new(shade.outputs[0], t.nodes.new("ShaderNodeOutputMaterial").inputs[0])
+        return m
+
     for i, q in enumerate(json.load(open(args.furniture))):
-        c, w, r = q["center"], q["size"], q["yaw"]
-        o = box(-w[0] / 2, w[0] / 2, -w[1] / 2, w[1] / 2, -w[2] / 2, w[2] / 2,
-                matte(f"f{i}", q["color"]), q["radius"])
-        o.location = b(*c)
-        o.rotation_euler = (0, 0, r)
+        p, n, col, rough, idx = (q[k] for k in ("position", "normal", "color", "roughness", "index"))
+        me = bpy.data.meshes.new(f"furniture{i}")
+        faces = [idx[k:k + 3] for k in range(0, len(idx), 3)]
+        me.from_pydata([b(*p[k:k + 3]) for k in range(0, len(p), 3)], [], faces)
+        layer = me.color_attributes.new("color", "FLOAT_COLOR", "POINT")
+        for k, item in enumerate(layer.data):
+            item.color = (*col[k * 3:k * 3 + 3], 1)
+        kinds = sorted(set(rough))
+        for kind in kinds:
+            me.materials.append(surface(kind))
+        for face in me.polygons:
+            face.use_smooth = True
+            face.material_index = kinds.index(rough[face.vertices[0]])
+        me.normals_split_custom_set_from_vertices([b(*n[k:k + 3]) for k in range(0, len(n), 3)])
+        scene.collection.objects.link(bpy.data.objects.new(f"furniture{i}", me))
 
 cam = bpy.data.cameras.new("cam")
 cam.type = "PANO"

@@ -6,7 +6,8 @@ export const SAMPLE_ROOM = {
   cameraHeight: 1.5,
   /** 렌더링한 밝기에 곱해서 사진으로 만든 값 */
   exposure: 0.5,
-  // z1은 붙박이장 앞면이다
+  // z1은 붙박이장 앞면이다. 붙박이장은 x0에서 closetX까지고, 그 옆은 더 깊은 곳에 문이 있다
+  closetX: -0.02,
   bounds: { x0: -1.6, x1: 1.6, z0: -2.2, z1: 1.8, ceiling: 0.9 } satisfies RoomBounds,
 };
 

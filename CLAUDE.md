@@ -12,7 +12,7 @@
 - `src/lighting.ts` 사진 -> 조명 목록 (중요도 샘플링)
 - `src/shaders.ts` 빛 가림 계산과 합성 (GLSL)
 - `src/measure.ts` 바닥 거리, 카메라 높이 계산
-- `src/furniture.ts` 코드로 만드는 가구. 모두 둥근 상자의 조합
+- `src/furniture.ts` 코드로 만드는 가구. 둥근 상자를 다듬고(taper, lean, bow, puff) 구겨서(wrinkle) 만든다
 - `src/scene-data.ts` 샘플 방 크기, 기본 배치
 - `src/main.ts` 화면과 입력
 - `tools/` Blender로 샘플 방과 정답 이미지를 만드는 스크립트
@@ -29,6 +29,7 @@
 - 한 번에 하나씩 바꾸고, 바꾼 뒤 `npm test`와 `npm run build`를 돌린다.
 
 ## 남은 일
-- [ ] 실제 노트북과 휴대폰에서 끌 때 속도 확인
+- [x] 노트북에서 끌 때 속도 확인
+- [ ] 실제 휴대폰에서 끌 때 속도 확인
 - [x] GitHub Pages 배포 (`main`에 push하면 `.github/workflows/deploy.yml`이 자동으로 배포)
 - [ ] 실제 360° 사진으로 시험

@@ -3,11 +3,11 @@ import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import truthPhoto from './assets/truth.jpg';
 import roomLight from './assets/room-light.hdr?inline';
 import roomPhoto from './assets/room.jpg';
-import { buildGeometry, createSpec, type FurnitureKind, type FurnitureSpec, type MattressSize } from './furniture';
+import { buildGeometry, createSpec, shadowParts, type FurnitureKind, type FurnitureSpec, type MattressSize } from './furniture';
 import { DEFAULT_DISTANCE, sampleLights, type LightSample, type Panorama, type RoomBounds } from './lighting';
 import { calibrateHeight, distance, errorPercent, floorPoint } from './measure';
 import { DEFAULT_LAYOUT, SAMPLE_ROOM, type Placement } from './scene-data';
-import { FURNITURE_LIGHTS, furnitureShader, MAX_BOXES, SURFACE_LIGHTS, SURFACE_LIGHTS_FAST, surfaceBakeShader, surfaceShader } from './shaders';
+import { FURNITURE_LIGHTS, FURNITURE_LIGHTS_FAST, furnitureBakeShader, furnitureShader, LIGHTMAP_WIDTH, MAX_BOXES, SURFACE_LIGHTS, SURFACE_LIGHTS_FAST, surfaceBakeShader, surfaceShader } from './shaders';
 import './style.css';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -18,20 +18,21 @@ const heightInput = $<HTMLInputElement>('height');
 const actualInput = $<HTMLInputElement>('actual');
 const calibrateButton = $<HTMLButtonElement>('calibrate');
 const measureButton = $('measure');
+const mattressInput = $<HTMLSelectElement>('mattress');
 
 type Stage = 'plain' | 'shadow' | 'full' | 'truth';
 const STAGE_NOTE: Record<Stage, string> = {
-  plain: '가구만 올렸어요. 방과 조명이 달라서 떠 보여요.',
+  plain: '방과 상관없는 기본 조명이에요. 그래서 가구가 떠 보여요.',
   shadow: '가구가 가린 빛만큼 바닥과 벽을 어둡게 했어요.',
   full: '사진에서 찾은 창문과 조명으로 가구도 비춰요.',
   truth: 'Blender로 가구까지 넣어 계산한 이미지예요. 처음 배치와 비교하세요.',
 };
-const STAGE_NAME: Record<Stage, string> = { plain: '얹기만', shadow: '그림자', full: '방의 빛', truth: '정답' };
+const STAGE_NAME: Record<Stage, string> = { plain: '기본 조명', shadow: '그림자', full: '방의 빛', truth: '정답' };
 let stage: Stage = 'full';
 
 // ── 1. 장면: 카메라를 큰 구의 한가운데 두고, 구 안쪽에 360° 사진을 붙인다 ──
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(85, 1, 0.05, 100);
+const camera = new THREE.PerspectiveCamera(95, 1, 0.05, 100);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setClearColor(0xddd8cf); // 사진이 오기 전에 보이는 배경색
@@ -115,10 +116,35 @@ const lightSet = (count: number) => ({ uLights: { value: dataTexture(count, 3) }
 const surfaceLights = lightSet(SURFACE_LIGHTS);
 const surfaceLightsFast = lightSet(SURFACE_LIGHTS_FAST);
 const furnitureLights = lightSet(FURNITURE_LIGHTS);
+const furnitureLightsFast = lightSet(FURNITURE_LIGHTS_FAST);
+
+/** 가구 표면에 비칠 방. 밉맵으로 단계별로 흐린 사진을 미리 만들어 둔다. */
+const reflection = {
+  uRoom: { value: null as THREE.DataTexture | null },
+  uRoomMin: { value: new THREE.Vector3() },
+  uRoomMax: { value: new THREE.Vector3() },
+};
+
+function updateReflection({ width, height, data }: Panorama) {
+  const texture = new THREE.DataTexture(
+    Uint16Array.from(data, (value) => THREE.DataUtils.toHalfFloat(Math.min(value, 65000))), width, height, THREE.RGBAFormat, THREE.HalfFloatType);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  reflection.uRoom.value?.dispose();
+  reflection.uRoom.value = texture;
+  const far = DEFAULT_DISTANCE;
+  const { x0, x1, z0, z1, ceiling } = roomBounds() ?? { x0: -far, x1: far, z0: -far, z1: far, ceiling: far };
+  reflection.uRoomMin.value.set(x0, -cameraHeight(), z0);
+  reflection.uRoomMax.value.set(x1, ceiling, z1);
+}
 
 function updateLights() {
   if (!panorama) return;
-  for (const set of [surfaceLights, surfaceLightsFast, furnitureLights]) {
+  updateReflection(panorama);
+  for (const set of [surfaceLights, surfaceLightsFast, furnitureLightsFast, furnitureLights]) {
     const samples = sampleLights(panorama, set.uLightCount.value, cameraHeight(), roomBounds());
     writeLights(set.uLights.value, samples);
     // 전구를 모두 더해 구의 넓이(4π)로 나누면 방의 평균 밝기가 된다
@@ -144,6 +170,8 @@ function writeLights(texture: THREE.DataTexture, samples: LightSample[]) {
 // ── 3. 바닥과 벽: 가구가 가린 비율을 작은 그림으로 만들어 사진에 곱한다 ──
 interface Surface {
   target: THREE.WebGLRenderTarget;
+  /** 가구를 끄는 동안 쓰는 절반 해상도 그림 */
+  targetFast: THREE.WebGLRenderTarget;
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   origin: THREE.Vector3;
   u: THREE.Vector3;
@@ -161,8 +189,9 @@ bakeQuad.frustumCulled = false;
 bakeScene.add(bakeQuad);
 
 function buildSurfaces() {
-  for (const { target, mesh } of surfaces) {
+  for (const { target, targetFast, mesh } of surfaces) {
     target.dispose();
+    targetFast.dispose();
     mesh.geometry.dispose();
     mesh.material.dispose();
     scene.remove(mesh);
@@ -173,20 +202,23 @@ function buildSurfaces() {
   const planes: [THREE.Vector3, THREE.Vector3, THREE.Vector3][] = [];
   if (room) {
     const { x0, x1, z0, z1, ceiling } = room;
+    const closetX = SAMPLE_ROOM.closetX * (cameraHeight() / SAMPLE_ROOM.cameraHeight);
     planes.push(
       [v(x0, floor, z1), v(x1 - x0, 0, 0), v(0, 0, z0 - z1)],
       [v(x0, floor, z1), v(0, 0, z0 - z1), v(0, ceiling - floor, 0)],
       [v(x1, floor, z0), v(0, 0, z1 - z0), v(0, ceiling - floor, 0)],
       [v(x0, floor, z0), v(x1 - x0, 0, 0), v(0, ceiling - floor, 0)],
+      [v(closetX, floor, z1), v(x0 - closetX, 0, 0), v(0, ceiling - floor, 0)],
     );
   } else {
     planes.push([v(-4, floor, 4), v(8, 0, 0), v(0, 0, -8)]);
   }
   surfaces = planes.map(([origin, u, w]) => {
-    const target = new THREE.WebGLRenderTarget(Math.round(u.length() * 60), Math.round(w.length() * 60), {
-      depthBuffer: false,
-      type: THREE.HalfFloatType,
-    });
+    // 1미터를 몇 칸으로 그릴지
+    const createTarget = (cells: number) => new THREE.WebGLRenderTarget(
+      Math.round(u.length() * cells), Math.round(w.length() * cells), { depthBuffer: false, type: THREE.HalfFloatType });
+    const target = createTarget(60);
+    const targetFast = createTarget(30);
     const geometry = new THREE.BufferGeometry();
     const corners = [origin, origin.clone().add(u), origin.clone().add(u).add(w), origin.clone().add(w)];
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(corners.flatMap((c) => c.toArray()), 3));
@@ -204,7 +236,7 @@ function buildSurfaces() {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.renderOrder = -1;
     scene.add(mesh);
-    return { target, mesh, origin, u, v: w, normal: u.clone().cross(w).normalize() };
+    return { target, targetFast, mesh, origin, u, v: w, normal: u.clone().cross(w).normalize() };
   });
 }
 
@@ -223,19 +255,32 @@ function requestBake() {
   requestRender();
 }
 
+function useLights({ uniforms }: THREE.ShaderMaterial, set: ReturnType<typeof lightSet>) {
+  uniforms.uLights.value = set.uLights.value;
+  uniforms.uLightCount.value = set.uLightCount.value;
+}
+
 function bakeSurfaces() {
-  const set = bakeNeeded === 'fine' ? surfaceLights : surfaceLightsFast;
-  bakeMaterial.uniforms.uLights.value = set.uLights.value;
-  bakeMaterial.uniforms.uLightCount.value = set.uLightCount.value;
+  const fine = bakeNeeded === 'fine';
+  useLights(bakeMaterial, fine ? surfaceLights : surfaceLightsFast);
+  useLights(furnitureBakeMaterial, fine ? furnitureLights : furnitureLightsFast);
   bakeNeeded = 'none';
-  for (const { target, origin, u, v, normal } of surfaces) {
+  for (const { target, targetFast, mesh, origin, u, v, normal } of surfaces) {
+    const canvas = fine ? target : targetFast;
+    mesh.material.uniforms.uRatio.value = canvas.texture;
     const uniforms = bakeMaterial.uniforms;
     uniforms.uOrigin.value = origin;
     uniforms.uAxisU.value = u;
     uniforms.uAxisV.value = v;
     uniforms.uNormal.value = normal;
-    renderer.setRenderTarget(target);
+    renderer.setRenderTarget(canvas);
     renderer.render(bakeScene, camera);
+  }
+  for (const { mesh, points, target } of items) {
+    furnitureBakeMaterial.uniforms.uSize.value.set(target.width, target.height);
+    points.matrixWorld.copy(mesh.matrixWorld);
+    renderer.setRenderTarget(target);
+    renderer.render(points, camera);
   }
   renderer.setRenderTarget(null);
 }
@@ -243,15 +288,44 @@ function bakeSurfaces() {
 // ── 4. 가구 ──
 interface Item extends Placement {
   spec: FurnitureSpec;
-  mesh: THREE.Mesh;
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  /** 꼭짓점마다 받는 빛을 target에 찍는 점들 */
+  points: THREE.Points;
+  target: THREE.WebGLRenderTarget;
 }
 const items: Item[] = [];
 let selected: Item | null = null;
-const furnitureMaterial = new THREE.ShaderMaterial({
-  ...furnitureShader,
-  vertexColors: true,
-  uniforms: { ...sharedUniforms, ...furnitureLights, uUseRoomLight: { value: true } },
+const useRoomLight = { value: true };
+const furnitureBakeMaterial = new THREE.ShaderMaterial({
+  ...furnitureBakeShader,
+  uniforms: { ...sharedUniforms, ...lightSet(1), uSize: { value: new THREE.Vector2() } },
+  depthTest: false,
+  depthWrite: false,
 });
+
+function createMesh(spec: FurnitureSpec): Pick<Item, 'mesh' | 'points' | 'target'> {
+  const geometry = buildGeometry(spec);
+  const count = geometry.getAttribute('position').count;
+  const target = new THREE.WebGLRenderTarget(LIGHTMAP_WIDTH, Math.ceil(count / LIGHTMAP_WIDTH), {
+    depthBuffer: false,
+    type: THREE.HalfFloatType,
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+  });
+  const material = new THREE.ShaderMaterial({
+    ...furnitureShader,
+    vertexColors: true,
+    uniforms: { ...reflection, uUseRoomLight: useRoomLight, uStoredLight: { value: target.texture } },
+  });
+  const dots = new THREE.BufferGeometry();
+  dots.setAttribute('position', geometry.getAttribute('position'));
+  dots.setAttribute('normal', geometry.getAttribute('normal'));
+  const points = new THREE.Points(dots, furnitureBakeMaterial);
+  points.frustumCulled = false;
+  points.matrixAutoUpdate = false;
+  points.matrixWorldAutoUpdate = false;
+  return { mesh: new THREE.Mesh(geometry, material), points, target };
+}
 const outline = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffa62b }));
 scene.add(outline);
 
@@ -281,12 +355,12 @@ function keepInRoom(item: Item): boolean {
 
 function addItem(placement: Placement): Item | null {
   const spec = createSpec(placement.kind, placement.mattress);
-  const used = items.reduce((n, item) => n + item.spec.parts.length, 0);
-  if (used + spec.parts.length > MAX_BOXES) {
+  const used = items.reduce((n, item) => n + shadowParts(item.spec).length, 0);
+  if (used + shadowParts(spec).length > MAX_BOXES) {
     message.textContent = '더 놓으려면 가구를 하나 빼주세요';
     return null;
   }
-  const item: Item = { ...placement, spec, mesh: new THREE.Mesh(buildGeometry(spec), furnitureMaterial) };
+  const item: Item = { ...placement, spec, ...createMesh(spec) };
   items.push(item);
   scene.add(item.mesh);
   return item;
@@ -296,6 +370,9 @@ function removeItem(item: Item) {
   items.splice(items.indexOf(item), 1);
   scene.remove(item.mesh);
   item.mesh.geometry.dispose();
+  item.mesh.material.dispose();
+  item.points.geometry.dispose();
+  item.target.dispose();
   if (selected === item) select(null);
 }
 
@@ -309,6 +386,8 @@ function select(item: Item | null) {
   $('selected').hidden = !item;
   if (!item) return;
   const [w, d] = item.spec.footprint;
+  mattressInput.hidden = item.kind !== 'bed';
+  mattressInput.value = item.mattress;
   $('selected-name').textContent = `${item.spec.name} ${w.toFixed(2)} × ${d.toFixed(2)} m`;
 }
 
@@ -324,7 +403,7 @@ function updateFurniture() {
     item.mesh.position.set(item.x, floor, item.z);
     item.mesh.rotation.y = yaw;
     item.mesh.updateMatrixWorld();
-    for (const { center, size, color } of item.spec.parts) {
+    for (const { center, size, color } of shadowParts(item.spec)) {
       const c = new THREE.Vector3(...center).applyMatrix4(item.mesh.matrixWorld);
       data.set([c.x, c.y, c.z, Math.cos(yaw)], count * 4);
       data.set([size[0] / 2, size[1] / 2, size[2] / 2, Math.sin(yaw)], (MAX_BOXES + count) * 4);
@@ -354,8 +433,10 @@ function rebuildRoom() {
 }
 
 // ── 5. 그리기: 바뀐 게 있을 때만 그려서 배터리를 아낀다 ──
-let yaw = 192;
-let pitch = -27;
+// 처음 시점: 책상, 의자, 침대가 한눈에 들어오는 방향
+let yaw = 189;
+let pitch = -39;
+let zoomed = false;
 let frame = 0;
 
 function requestRender() {
@@ -371,7 +452,7 @@ function render() {
   camera.updateMatrixWorld();
 
   if (isSplit()) {
-    // 같은 장면을 두 번 그린다. 가위(scissor)로 잘라 왼쪽은 '얹기만', 오른쪽은 고른 단계만 남긴다
+    // 같은 장면을 두 번 그린다. 가위(scissor)로 잘라 왼쪽은 '기본 조명', 오른쪽은 고른 단계만 남긴다
     const { clientWidth: w, clientHeight: h } = view;
     const x = Math.round(w * splitAt);
     renderer.setScissorTest(true);
@@ -398,16 +479,16 @@ function drawStage(target: Stage) {
   photoMesh.visible = map !== null;
   for (const { mesh } of surfaces) mesh.visible = target === 'shadow' || target === 'full';
   for (const { mesh } of items) mesh.visible = !isTruth;
-  furnitureMaterial.uniforms.uUseRoomLight.value = target === 'full';
+  useRoomLight.value = target === 'full';
   outline.visible = selected !== null && !isTruth;
   renderer.render(scene, camera);
 }
 
-// 전후 비교: 가운데 손잡이를 밀어 '얹기만'과 고른 단계를 견준다
+// 전후 비교: 가운데 손잡이를 밀어 '기본 조명'과 고른 단계를 견준다
 let comparing = true;
 let splitAt = 0.5;
 
-/** '얹기만'끼리는 비교할 게 없고, 길이를 잴 때는 손잡이가 클릭을 막아서 나누지 않는다. */
+/** '기본 조명'끼리는 비교할 게 없고, 길이를 잴 때는 손잡이가 클릭을 막아서 나누지 않는다. */
 function isSplit() {
   return photo !== null && comparing && stage !== 'plain' && !measuring;
 }
@@ -427,6 +508,8 @@ function moveSplit(next: number) {
 function resize() {
   const { clientWidth: w, clientHeight: h } = view;
   camera.aspect = w / h;
+  // 넓은 화면에서 양옆이 늘어나 보이지 않게, 처음 시야를 가로 폭에 맞춘다
+  if (!zoomed) camera.fov = Math.min(95, THREE.MathUtils.radToDeg(2 * Math.atan(1.65 / camera.aspect)));
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
   render();
@@ -593,6 +676,7 @@ canvas.addEventListener('pointerup', (e) => {
 canvas.addEventListener('pointercancel', () => (drag = null));
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
+  zoomed = true;
   camera.fov = THREE.MathUtils.clamp(camera.fov + e.deltaY * 0.03, 30, 95);
   camera.updateProjectionMatrix();
   requestRender();
@@ -613,7 +697,7 @@ knob.addEventListener('keydown', (e) => {
 $('compare').addEventListener('click', () => {
   comparing = !comparing;
   $('compare').setAttribute('aria-pressed', String(comparing));
-  // '얹기만'을 보던 중에 켜면 견줄 상대가 필요하다
+  // '기본 조명'을 보던 중에 켜면 견줄 상대가 필요하다
   if (comparing && stage === 'plain') setStage('full');
   requestRender();
 });
@@ -632,20 +716,28 @@ $('remove').addEventListener('click', () => {
   removeItem(selected);
   updateFurniture();
 });
+/** 고른 침대를 같은 자리에서 다른 크기로 바꾼다. */
+mattressInput.addEventListener('change', () => {
+  if (!selected) return;
+  const { kind, x, z, angle } = selected;
+  removeItem(selected);
+  select(addItem({ kind, x, z, angle, mattress: mattressInput.value as MattressSize }));
+  updateFurniture();
+});
 $('stage').addEventListener('change', (e) => setStage((e.target as HTMLInputElement).value as Stage));
 document.querySelectorAll<HTMLButtonElement>('[data-add]').forEach((button) =>
   button.addEventListener('click', () => {
     if (measuring) setMeasuring(false);
     if (stage === 'truth') setStage('full');
     message.textContent = '';
-    // 지금 보고 있는 쪽 바닥에 놓는다
+    // 지금 보고 있는 쪽 바닥에, 앞면이 이쪽을 보게 놓는다. 벽과 나란하도록 90도 단위로 맞춘다
     const y = THREE.MathUtils.degToRad(yaw);
     const item = addItem({
       kind: button.dataset.add as FurnitureKind,
-      mattress: $<HTMLSelectElement>('mattress').value as MattressSize,
+      mattress: 'superSingle',
       x: Math.cos(y) * 1.3,
       z: Math.sin(y) * 1.3,
-      angle: 0,
+      angle: Math.round(THREE.MathUtils.radToDeg(Math.atan2(-Math.cos(y), -Math.sin(y))) / 90) * 90,
     });
     if (item) select(item);
     updateFurniture();
