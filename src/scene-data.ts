@@ -22,7 +22,7 @@ export interface Placement {
 
 /** 처음 보여주는 배치. Blender 정답 이미지도 이 배치로 만든다. */
 export const DEFAULT_LAYOUT: Placement[] = [
-  { kind: 'bed', mattress: 'superSingle', x: -1.0, z: -1.12, angle: 0 },
+  { kind: 'bed', mattress: 'superSingle', x: -0.91, z: -1.07, angle: 0 },
   { kind: 'desk', mattress: 'single', x: -1.28, z: 0.85, angle: 90 },
   { kind: 'chair', mattress: 'single', x: -0.72, z: 0.8, angle: -105 },
 ];

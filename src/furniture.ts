@@ -3,6 +3,7 @@
 // 상자로만 만들면 그림자 계산(shaders.ts)이 "빛이 상자에 막히는가?" 하나로 끝난다.
 
 import * as THREE from 'three';
+import { dropDuvet, type Drape } from './cloth';
 
 export type FurnitureKind = 'bed' | 'desk' | 'chair' | 'shelf';
 
@@ -31,6 +32,8 @@ export interface FurnitureSpec {
   /** 바닥에서 차지하는 가로, 세로(m) */
   footprint: [number, number];
   parts: Part[];
+  /** 매트리스 위에 떨어뜨릴 이불 */
+  duvet?: Drape;
 }
 
 const WOOD = 0xb5906a;
@@ -41,12 +44,12 @@ const BRASS = 0xa98b56;
 const GRAPHITE = 0x3b3d40;
 const PAPER = 0xe9e4d8;
 const COTTON = 0xf1eee7;
-const THROW = 0xcfc0a8;
+const OATMEAL = 0xcbbfae;
 
 /** 표면의 거칠기. 낮을수록 방이 또렷하게 비친다. 천(1)은 비치지 않는다 */
 const ROUGHNESS: Record<number, number> = {
   [WOOD]: 0.45, [WOOD_DARK]: 0.45, [GRAPHITE]: 0.35, [BRASS]: 0.3,
-  [SAGE]: 1, [LINEN]: 1, [COTTON]: 1, [THROW]: 1,
+  [SAGE]: 1, [LINEN]: 1, [COTTON]: 1, [OATMEAL]: 1,
 };
 const PRINT_ROUGHNESS = 0.6; // 책 표지, 바구니 등 나머지
 
@@ -66,27 +69,31 @@ const look = (p: Part): Part => ({ ...p, only: 'look' });
 
 /** 매트리스 크기를 넣으면 프레임까지 포함한 침대를 만든다. 머리 쪽이 -z */
 export function bed(width: number, length: number): FurnitureSpec {
-  const w = width + 0.06;
-  const d = length + 0.08;
+  // 이불이 옆과 발치로 늘어지는 만큼 바닥 크기에 여유를 둔다
+  const w = width + 0.24;
+  const d = length + 0.22;
+  const frame = width + 0.03;
+  const head = -d / 2 + 0.06;
+  const foot = head + length;
+  const middle = (head + foot) / 2;
   const pillows = width >= 1.4 ? [-width / 4, width / 4] : [0];
-  const pillowWidth = width >= 1.4 ? width * 0.44 : Math.min(0.7, width * 0.68);
-  const head = -length / 2 + 0.52; // 이불이 시작되는 곳
-  const foot = length / 2 + 0.02;
+  const pillowWidth = width >= 1.4 ? width * 0.45 : Math.min(0.72, width * 0.7);
+  const start = head + 0.5;
   return {
     name: '침대',
     footprint: [w, d],
+    duvet: { halfWidth: width / 2 + 0.01, top: 0.465, head, foot, start, overhang: 0.27, limitX: w / 2 - 0.055, limitZ: d / 2 - 0.055 },
     parts: [
-      { ...part([0, 0.5, -d / 2 + 0.03], [w, 0.84, 0.034], WOOD, 0.014), lean: [0, -0.02] },
-      part([0, 0.215, 0.02], [w, 0.12, d - 0.06], WOOD, 0.014),
-      ...taperedLegs(w - 0.06, d - 0.1, 0.16, 0.055, 0.01, WOOD_DARK),
-      { ...part([0, 0.37, 0.02], [width, 0.21, length - 0.03], COTTON, 0.05), wrinkle: 0.15 },
-      { ...part([0, 0.415, (head + foot) / 2], [width + 0.05, 0.22, foot - head], SAGE, 0.055), wrinkle: 1 },
-      // 머리 쪽에서 한 번 접어 안감이 보이는 부분, 발치에 걸친 담요. 이불과 같은 구김을 따라간다
-      look({ ...part([0, 0.424, head + 0.1], [width + 0.056, 0.224, 0.24], LINEN, 0.05), wrinkle: 1 }),
-      look({ ...part([0, 0.4215, foot - 0.42], [width + 0.056, 0.223, 0.42], THROW, 0.05), wrinkle: 1 }),
-      ...pillows.map((x): Part => ({
-        ...part([x, 0.545, -length / 2 + 0.27], [pillowWidth, 0.17, 0.44], COTTON, 0.07), puff: true, wrinkle: 0.3,
-      })),
+      { ...part([0, 0.5, -d / 2 + 0.03], [frame + 0.04, 0.84, 0.034], WOOD, 0.014), lean: [0, -0.02] },
+      part([0, 0.215, middle], [frame, 0.12, length], WOOD, 0.014),
+      ...taperedLegs(frame - 0.06, length - 0.1, 0.16, 0.055, 0.01, WOOD_DARK).map((p): Part => ({ ...p, center: [p.center[0], p.center[1], p.center[2] + middle] })),
+      { ...part([0, 0.37, middle], [width, 0.21, length - 0.02], COTTON, 0.05), wrinkle: 0.15 },
+      { ...part([0, 0.37, (start + foot) / 2 + 0.02], [width + 0.08, 0.26, foot - start + 0.04], OATMEAL), only: 'shadow' },
+      // 베개는 두 개를 살짝 어긋나게 겹친다
+      ...pillows.flatMap((x): Part[] => [
+        { ...part([x + 0.015, 0.54, head + 0.235], [pillowWidth, 0.16, 0.44], OATMEAL, 0.07), puff: true, wrinkle: 0.5 },
+        { ...part([x - 0.02, 0.655, head + 0.25], [pillowWidth * 0.96, 0.17, 0.43], COTTON, 0.075), puff: true, wrinkle: 0.5 },
+      ]),
     ],
   };
 }
@@ -318,7 +325,7 @@ export function buildGeometry(spec: FurnitureSpec): THREE.BufferGeometry {
     const box = roundedBox(size, radius, p.wrinkle ? (p.wrinkle < 1 ? 0.04 : 0.02) : 0.1);
     // 나무는 긴 쪽으로 길게 늘어난 무늬, 천은 고른 무늬를 넣는다
     const isWood = hex === WOOD || hex === WOOD_DARK;
-    const isFabric = [SAGE, LINEN, COTTON, THROW].includes(hex);
+    const isFabric = [SAGE, LINEN, COTTON, OATMEAL].includes(hex);
     const longest = size.indexOf(Math.max(...size));
     const scale = size.map((_, axis) => (isWood ? (axis === longest ? 2.5 : 70) : 260));
     // 천의 밑면은 보이지 않는다. 점이 많은 도형이라 빼면 계산이 많이 줄어든다
@@ -347,6 +354,21 @@ export function buildGeometry(spec: FurnitureSpec): THREE.BufferGeometry {
       if (!(hidden[a] && hidden[b] && hidden[c])) index.push(a + offset, b + offset, c + offset);
     }
     box.dispose();
+  }
+  if (spec.duvet) {
+    dropDuvet(spec.duvet).forEach((cloth, i) => {
+      const c = new THREE.Color(i === 0 ? OATMEAL : COTTON);
+      const offset = position.length / 3;
+      for (let k = 0; k < cloth.position.length; k += 3) {
+        const [x, y, z] = cloth.position.slice(k, k + 3);
+        position.push(x, y, z);
+        grain.push(x * 260, y * 260, z * 260, 0.16);
+        color.push(c.r, c.g, c.b);
+        roughness.push(1);
+      }
+      for (const n of cloth.normal) normal.push(n);
+      for (const k of cloth.index) index.push(k + offset);
+    });
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
